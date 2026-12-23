@@ -1,0 +1,120 @@
+﻿<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='teal'/%3E%3Cpath d='M8 26V6H23V16H8' fill='none' stroke='white' stroke-width='4'/%3E%3C/svg%3E"><title>ProcureFlow · 采购分析</title>
+<body><div id="app" v-cloak>
+<header><strong><i>▰</i> ProcureFlow</strong><span>采购流程分析</span><small> BPI 2019　 /　只读快照　{{version}}</small></header>
+<main><div v-if="error" role="alert">{{error}} <button @click="retry">重试</button></div>
+<template v-if="summary">
+<div class="heading"><h1>{{state.tab}}</h1><small>快照文件更新 {{date(summary.snapshot_modified_utc)}} UTC</small></div>
+<nav><button v-for="n in [tabs[6],...tabs.slice(0,6),tabs[8],tabs[7]]" :aria-pressed="state.tab===n" :class="{active:n===state.tab}" @click="change(n)">{{n}}</button></nav>
+<template v-if="state.tab===tabs[6]">
+<p role="status" v-if="busy">正在汇总采购数据…</p>
+<template v-else-if="board">
+<div class="cards overview">
+<button v-for="x in board.cards" @click="[2,3].includes(x.tab)?picker=x.tab:openPanel(x.tab)"><small>{{x.title}} ↗</small><b>{{num(x.value)}}</b>{{x.desc}}</button>
+</div>
+<section v-if="picker" class="filters"><strong>选择{{tabs[picker]}}类别</strong><button v-for="k in Object.keys(names).filter(k=>picker===2||k.startsWith('3-way'))" @click="openPanel(picker,k)">{{names[k]}}</button><button @click="picker=0">取消</button></section>
+<div class="dash">
+<section class="bars"><h3>采购类型分布</h3><p>全量 {{num(summary.items)}} 个采购行 · 选择类型查询明细</p><button v-for="(v,k) in summary.categories" :class="{chosen:cat===k}" @click="choose(k)"><span>{{names[k]}}</span><span class="track"><span :style="{width:100*v/summary.items+'%'}"></span></span><span>{{num(v)}}　{{(v*100/summary.items).toFixed(2)}}%</span></button></section>
+<section class="ink"><h3>清账顺序核查</h3><p>严格早于参考节点 · {{board.docs}} 张凭证涉及 {{board.total.early}} 行</p>
+<button class="checklink" v-for="x in board.alerts" @click="openPanel(1,'',x.key)">{{x.title}} <strong>{{x.count}} 行　↗</strong></button>
+<small>时序仅作核查线索，清账不等于银行付款。</small></section>
+</div>
+<section><h3>登记发票至清账 · 三方匹配</h3>
+<p>每组仅统计简单周期样本。条形长度按同一时间尺度绘制，深色表示 P50，浅色延展至 P90。选择行查看分层周期。</p>
+<div class="ticks"><span v-for="n in 6">{{(n-1)*board.max/120}}天</span></div>
+<button class="compare" v-for="x in board.series" @click="openPanel(3,x.category)">
+<span>{{names[x.category]}} ↗<small>{{num(x.simple)}} 行 · 组内覆盖 {{share(x.simple,x.lines)}}</small></span>
+<span class="axis"><span :style="{width:x.p90_hours/board.max*100+'%'}"><i :style="{width:x.p50_hours/x.p90_hours*100+'%'}"></i></span></span>
+<span>P50　{{days(x.p50_hours)}} 天　 P90　{{days(x.p90_hours)}} 天</span></button>
+<p>全样本 P50 为 {{days(board.total.p50_hours)}} 天，P90 为 {{days(board.total.p90_hours)}} 天。账期、等货及内部过账都会影响间隔。</p></section>
+<section><h3>供应商采购规模 · 前五</h3><p>按采购行数排序，冲销行只计一次。点击供应商查看实际采购行。</p>
+<div class="scroll"><table><thead><tr><th>供应商</th><th>采购行</th><th>冲销行</th><th>周期样本</th><th>样本覆盖率</th></tr></thead><tbody><tr v-for="x in board.vendors"><td><button class="link" @click="drill(x.vendor)">{{x.vendor}} ↗</button></td><td>{{num(x.lines)}}</td><td>{{x.reversed_lines}}</td><td>{{num(x.simple)}}</td><td>{{share(x.simple,x.lines)}}</td></tr></tbody></table></div></section>
+</template></template>
+<section v-else-if="(state.tab===tabs[7]||riskTab)">
+<p v-if="!riskTab">全量原始日志 · 同一事件可命中多项，不能将各项直接相加。点击指标切换证据。</p>
+<p v-if="busy">正在读取…</p>
+<template v-else-if="result">
+<template v-if="riskTab">
+<h2>核查线索 · {{num(rows.distinct_cases)}} 个采购行 / {{num(rows.distinct_docs)}} 张凭证</h2>
+<p>{{rows.version}} · 以下卡片按采购行计数，规则可重叠。多次指同一行同类活动至少发生在两个不同 UTC 时间点，按时间点数降序。此阈值是探索性筛选条件，不是违规结论。</p>
+<p>清账顺序命中 {{num(rows.totals.early)}} / {{num(denominator)}} 个简单周期样本 · 其余规则覆盖 {{num(summary.items)}} 行</p><div class="cards overview rule-grid"><button v-for="(v,k) in checks" :aria-pressed="state.kind===k" @click="state.kind=k;load()">{{v[0]}}<b>{{num(rows.totals[k])}}</b>采购行</button></div>
+</template>
+<div v-else class="cards overview"><button v-for="(v,k) in checks"  :aria-pressed="state.kind===k" :class="{chosen:state.kind===k}" @click="state.kind=k;load()">{{v[0]}}<b>{{num(rows.totals[k]?.[0]||0)}}</b>涉及 {{num(rows.totals[k]?.[1]||0)}} 个采购行</button></div>
+<h3>{{checks[state.kind][0]}}</h3>
+<button v-if="riskTab&&state.kind==='early'" @click="openPanel(1)">进入清账复核工作台</button>
+<p v-if="riskTab&&state.kind!=='early'">目标为第二个时间点的首条事件，关联为第一个时间点的首条事件。点击行号查看完整轨迹。</p><p>{{checks[state.kind][1]}}</p>
+<div class="scroll"><table><thead><tr><th>采购行 · 查看证据</th><th v-if="riskTab">复核状态</th><th v-if="riskTab">时间点数</th><th>事件序号</th><th>关联序号</th><th>活动</th><th>时间 UTC</th></tr></thead><tbody><tr v-for="r in rows.rows"><td><button class="link" @click="evidence(r)">{{r.case_id}} ↗</button></td><td v-if="riskTab">{{record(r.case_id).status}}</td><td v-if="riskTab">{{state.kind==='early'?'—':r.occurrences}}</td><td>{{r.seq}}</td><td>{{r.related_seq||'—'}}</td><td>{{label(r.activity)}}</td><td>{{date(r.ts)}}</td></tr></tbody></table></div>
+<footer>共 {{num(result.meta.total)}} 条 · 第 {{state.page}} 页<button :disabled="state.page===1" @click="load(state.page-1)">上一页</button><button :disabled="!result.meta.has_next" @click="load(state.page+1)">下一页</button></footer></template></section>
+<section v-else><form @submit.prevent="load()">
+<label v-if="!docs">采购类型<select v-model="state.category" @change="load()"><option v-if="!graph&&state.tab!==tabs[3]" value="">全部采购类型</option><option v-for="(_,k) in summary.categories" :value="k">{{names[k]}}</option></select></label>
+<template v-if="supplier"><label>采购公司<select v-model="state.company" @change="load()"><option value="">全部公司</option><option v-for="co in companies">{{co}}</option></select></label>
+<label>降序排列<select v-model="state.order" @change="load()"><option value="lines">采购行数</option><option value="reversed_lines">冲销行数</option><option value="early">待查行数</option><option value="p90_hours">清账间隔 P90</option></select></label></template>
+<template v-if="state.tab===tabs[0]"><button type="button" v-if="state.vendor" @click="goBack">{{state.origin===tabs[6]?'← 返回驾驶舱':'← 返回供应商列表'}}</button><strong v-if="state.vendor">{{state.vendor}} {{state.company}}</strong><label>编号前缀<input v-model.trim="state.term" maxlength="100" placeholder="凭证号、行号或采购行"></label><button class="primary">查询</button></template>
+<template v-if="graph">
+<label>重复策略<select v-model="state.policy" @change="load()"><option value="raw">原始记录</option><option value="exact">精确折叠</option></select></label>
+<label>时间口径<select v-model="state.mode" @change="load()"><option value="seq">日志序号</option><option value="strict">严格时间</option></select></label>
+<label>仅筛选图<select v-model="state.scope" @change="load()"><option value="all">全部行</option><option value="ses" :disabled="!cycles?.data.quality.ses">含 SES</option><option value="non_ses">无 SES</option></select></label>
+<label>路径定义<select v-model="state.definition" @change="load()"><option value="raw">原序</option><option value="block">同刻分组</option><option value="flat">分组展开</option></select></label>
+</template><button type="button" @click="reset">重置</button></form>
+<p v-if="busy" role="status">正在读取…</p>
+<template v-if="result&&!busy">
+<div class="metrics" v-if="cycles&&!supplier"><span v-for="(n,k) in {'类别总行':summary.categories[cat],'服务行':cycles.data.quality.service,'含 SES':cycles.data.quality.ses,'简单三方行':cycles.meta.available?cycles.data.quality.simple:null,'其中服务且含 SES':cycles.meta.available?cycles.data.quality.simple_service_with_ses:null}">{{k}} <b>{{n==null?'不适用':num(n)}}</b></span></div>
+<template v-if="supplier">
+<h2>供应商业务概览</h2>
+<div class="metrics" id="supplier-totals"><span v-for="(v,k) in {'供应商':result.meta.total,'采购凭证':rows.totals.documents,'采购行':rows.totals.lines,'冲销行':rows.totals.reversed_lines,'简单周期样本':rows.totals.simple,'清账顺序待查':rows.totals.early}">{{k}}<b>{{num(v)}}</b></span></div>
+<div class="interval"><span>登记发票至清账（天）</span><strong>P50　{{days(rows.totals.p50_hours)}}</strong><strong>P90　{{days(rows.totals.p90_hours)}}</strong><span>样本覆盖率　{{share(rows.totals.simple,rows.totals.lines)}}</span></div>
+<p>每行仅计一次收货或收票冲销命中。周期与待查数限简单三方样本，保留负间隔。无样本显示 —。建议先选同一公司和采购类型；账期及内部流程都会影响清账，不能据此评价供应商责任。</p>
+<div class="scroll"><table><thead><tr><th>供应商 · 查看采购行</th><th>凭证</th><th>采购行数及占比</th><th>冲销行 / 占比</th><th>周期样本 / 覆盖率</th><th>P50 天</th><th>P90 天</th><th>待查行</th></tr></thead>
+<tbody><tr v-for="v in rows.vendors" :key="v.vendor"><td><button class="link" @click="drill(v.vendor)">{{v.vendor}} ↗</button></td><td>{{num(v.documents)}}</td><td>{{num(v.lines)}} · {{share(v.lines,rows.totals.lines)}}<span class="track" style="display:block"><span :style="{width:share(v.lines,rows.totals.lines)}"></span></span></td><td>{{v.reversed_lines}} / {{share(v.reversed_lines,v.lines)}}</td><td>{{v.simple}} / {{share(v.simple,v.lines)}}</td><td>{{days(v.p50_hours)}}</td><td>{{days(v.p90_hours)}}</td><td>{{v.simple?v.early:'—'}}</td></tr></tbody></table></div>
+<p v-if="!rows.vendors.length">无符合条件结果</p>
+<footer>第 {{state.page}} 页 <button :disabled="state.page===1" @click="load(state.page-1)">上一页</button><button :disabled="!result.meta.has_next" @click="load(state.page+1)">下一页</button></footer>
+</template>
+<template v-else-if="graph">
+<h3>全类路径 · {{state.policy==='exact'?'精确折叠':'原始事件'}} · {{state.definition}}</h3>
+<div class="metrics"><span>变体数<b>{{num(variants.count)}}</b></span><span>固定前五<b>{{pct(variants.fixed5)}}</b></span><span>含并列前 {{variants.effective}} 条<b>{{pct(variants.including_ties)}}</b></span><span>图内采购行<b>{{num(result.meta.case_count)}}</b></span></div>
+<details><summary>排名与同频路径</summary><table><thead><tr><th>排名</th><th>同频变体数</th><th>每条路径采购行数</th></tr></thead><tbody><tr v-for="r in variants.ranks"><td>{{r.rank}}</td><td>{{r.tie_size}}</td><td>{{r.count}}</td></tr></tbody></table></details>
+<h3>{{strict?'相邻时间组 · 可能连接':'直接跟随图 · 日志顺序'}}　{{rows.edges.length}} 种边 · {{unit}} {{num(rows.edges.reduce((n,e)=>n+count(e),0))}}</h3>
+<p>{{strict?'相邻时刻活动集合两两连接，并非已观测的逐笔流转。首末组可含多个活动，合计可超过采购行数。':'同刻事件依日志序号展示，先后不代表因果。首末节点按每行第一步和最后一步计数。'}} 自环不等于重复。点击节点查看上下游各前五条。</p>
+<template v-if="focus"><label>中心活动 <select v-model="state.node" @change="save"><option value="">最常见活动</option><option v-for="n in rows.nodes" :value="n.activity">{{label(n.activity)}}</option></select></label> <button @click="explore('')">返回上个节点</button>
+<div class="scroll"><div class="network">
+<template v-for="left in [true,false]">
+<div class="branch"><strong>{{left?'上游':'下游'}}</strong><button v-for="e in near(left)" @click="explore(left?e.a:e.b)">{{label(left?e.a:e.b)}}<br><small>{{num(count(e))}} 次 · {{num(e.case_count)}} 行</small></button></div>
+<template v-if="left"><svg v-for="side in [1]" viewBox="0 0 80 360" aria-hidden="true"><path v-for="(_,j) in near(true)" :d="'M0 '+(180+(j-(near(true).length-1)/2)*66)+' Q40 180 76 180 l-9 -6 m9 6 l-9 6'"/></svg>
+<article>{{label(focus.activity)}}<b>{{num(focus.case_count)}} 行</b>{{num(focus.event_count)}} 个事件<br>{{strict?'首组 / 末组':'首步 / 末步'}} {{focus.start_count}} / {{focus.end_count}}<br>↻ 自环 {{num(count(rows.edges.find(e=>e.a===focus.activity&&e.b===focus.activity)||{})||0)}}</article>
+<svg viewBox="0 0 80 360" aria-hidden="true"><g v-for="(_,j) in near(false)" :transform="'translate(0 '+(j-(near(false).length-1)/2)*66+')'"><path :d="'M0 '+(180-(j-(near(false).length-1)/2)*66)+' Q40 180 76 180 l-9 -6 m9 6 l-9 6'"/></g></svg>
+</template></template></div></div></template>
+<div class="scroll"><table><thead><tr><th>起点</th><th>终点</th><th>{{unit}}</th><th>采购行数</th><th>同刻</th><th>自环</th></tr></thead><tbody><tr v-for="e in rows.edges"><td>{{label(e.a)}}</td><td>{{label(e.b)}}</td><td>{{num(count(e))}}</td><td>{{num(e.case_count)}}</td><td>{{e.tie_count}}</td><td>{{e.self_loop_count}}</td></tr></tbody></table></div>
+</template>
+<template v-else-if="state.tab===tabs[3]">
+<p v-if="!result.meta.available">此类别不适用简单三方周期分析。</p>
+<template v-else><p>单位为小时 · 全类未观测清账 {{num(rows.quality.no_clear)}} 行 · 共排除 {{num(rows.quality.excluded)}} 行。仅含完成样本，保留负间隔。登记至清账可能包含等货时间，不能直接归责财务。</p>
+<div v-for="(group,key) in rows.cohorts" class="scroll"><h3>{{key==='ses'?'含服务录入 SES':'不含 SES'}}</h3><table><thead><tr><th>区间</th><th>样本</th><th>均值</th><th>P50</th><th>P90</th><th>P95</th><th>负数</th><th>最小值</th></tr></thead><tbody><tr v-for="(r,k) in group"><td>{{({gr_ir:'收货 → 登记',ir_clear:'登记 → 清账',gr_clear:'收货 → 清账',ir_gr:'登记 → 收货'})[k]}}</td><td v-for="v in [r.n,r.mean,r.p50,r.p90,r.p95,r.negative_count,r.min]">{{num(v)}}</td></tr></tbody></table></div></template></template>
+<template v-else>
+<template v-if="state.tab===tabs[1]">
+<h2>清账核查工作台</h2>
+<div class="metrics"><span>当前类别待查行<b>{{rows.length}}</b></span><span>涉及采购凭证<b>{{documents}}</b></span><span>状态为待复核<b>{{pending}}</b></span><span>已记录意见的行<b>{{recorded}}</b></span></div>
+<div class="filters"><label>时序条件 <select v-model="state.early" @change="save"><option value="all">全部 {{rows.length}} 行</option><option value="clear_before_ir">早于登记 {{rows.filter(x=>x.clear_before_ir).length}} 行</option><option value="clear_before_gr">早于收货 {{rows.filter(x=>x.clear_before_gr).length}} 行</option></select></label>
+<label>复核状态<select v-model="state.status" @change="save"><option>全部</option><option v-for="s in statuses">{{s}}</option></select></label>
+<button type="button" :disabled="!early.length" @click="download(false)">导出筛选清单 · JSON</button></div>
+<p>{{rules}} · 仅检查收货、登记发票、清账各一次的简单三方样本。清账不等于银行付款。点击采购行查看证据与复核建议。时间均为 UTC。</p></template>
+<h3 v-if="docs&&state.doc">凭证 {{state.doc}} · {{rows.length}} 行　<button @click="documentPage('')">返回凭证列表</button></h3>
+<div class="scroll"><table v-if="docs&&!state.doc"><thead><tr><th>采购凭证</th><th>行数</th><th>服务行</th><th>SES 行</th><th>简单周期</th><th>清账待查</th></tr></thead><tbody><tr v-for="r in rows"><td><button class="link" @click="documentPage(r.doc)">{{r.doc}}</button></td><td v-for="n in [r.lines,r.service,r.ses,r.simple,r.early]">{{n}}</td></tr></tbody></table>
+<table v-else><thead><tr><th>采购行 · 查看轨迹</th><template v-if="state.tab!==tabs[1]"><th>类型</th><th>供应商</th><th>事件数</th><th>服务录入</th></template><template v-else><th>收货</th><th>登记发票</th><th>清账</th><th>清账早于</th><th>复核状态</th><th>最后保存（UTC）</th></template></tr></thead>
+<tbody><tr v-for="r in (state.tab===tabs[1]?early:rows)"><td><button class="link" @click="trace(r.case_id)">{{r.case_id}} ↗</button></td><template v-if="state.tab!==tabs[1]"><td>{{names[r.category]}}</td><td>{{r.vendor}}</td><td>{{r.event_count}}</td><td>{{r.has_ses?'有':'无'}}</td></template><template v-else><td>{{date(r.gr)}}</td><td>{{date(r.ir)}}</td><td>{{date(r.clear)}}</td><td>{{[r.clear_before_ir?'登记':'',r.clear_before_gr?'收货':''].join(' ')}}</td><td><span class="badge">{{record(r.case_id).status}}</span></td><td>{{date(record(r.case_id).updated)||'未保存'}}</td></template></tr></tbody></table></div>
+<p v-if="!(state.tab===tabs[1]?early:rows).length">{{result.meta.available?'无符合条件结果':'此类不适用简单三方清账检查'}}</p>
+<footer>共 {{num(state.tab===tabs[1]?early.length:result.meta.total)}} {{docs&&!state.doc?'张':'行'}}<template v-if="state.tab===tabs[0]||(docs&&!state.doc)">　 第 {{state.page}} 页　<button :disabled="state.page===1" @click="load(state.page-1)">上一页</button><button :disabled="!result.meta.has_next" @click="load(state.page+1)">下一页</button></template></footer></template></template>
+</section><p>Boudewijn van Dongen · BPI Challenge 2019 · 4TU.ResearchData · CC BY 4.0 · 独立分析</p></template>
+<dialog ref="dialog" @cancel.prevent="requestClose" @close="close" aria-label="事件轨迹"><div class="evidence-nav" v-if="(state.tab===tabs[7]||riskTab)">
+<button v-if="riskTab" @click="dialog.scrollTop=0">填写复核</button><button @click="locate(state.seq)">目标第 {{state.seq}} 步</button>
+<button v-if="state.related" @click="locate(state.related)">关联第 {{state.related}} 步</button>
+<button @click="requestClose">关闭</button></div>
+<button v-else style="float:right" @click="requestClose">关闭</button><h2>{{state.case}}</h2>
+<template v-if="current">
+<article v-if="!riskTab" class="finding"><strong>{{current.clear_before_ir?'登记发票':'登记收货'}}晚于清账 {{gap(current)}}</strong>
+<p>事实 · 日志在 {{date(current.clear)}} 清账，随后于 {{date(current.clear_before_ir?current.ir:current.gr)}} {{current.clear_before_ir?'登记发票':'登记收货'}}。</p>
+<p>参考规则 · {{rules}} 要求简单三方样本清账时已观察到收货和企业发票登记。允许提前登记发票的采购行也要独立检查清账顺序。</p>
+<p>核查建议 · {{current.clear_before_ir?'可能存在发票补录或凭证关联不完整。请财务比对登记日期、发票编号与清账凭证。':'可能存在实物先到、系统后补录。请仓储比对签收与过账日期，财务核查解冻依据和清账凭证。'}} 此处没有银行流水，不能据此确认违规。</p></article>
+<p v-if="riskTab">{{checks[state.kind][0]}} · {{state.kind==='early'?'与清账工作台共享意见':'意见仅属于本行当前规则'}}</p><div class="review"><div role="status">最后保存（UTC） {{date(record(state.case).updated)||'暂无'}} <strong v-if="dirty" class="badge">有未保存修改</strong></div><label>处理结论<select v-model="decision" @change="feedback=''"><option v-for="s in statuses">{{s}}</option></select></label>
+<label>复核意见（必填）<textarea required rows="2" maxlength="600" @input="feedback=''" v-model="note" placeholder="记录核查依据，不填写敏感信息"></textarea></label>
+<div class="filters"><button class="primary" @click="commit">保存复核</button><button @click="download(true)">导出证据 · JSON</button><span role="status">{{feedback}}</span></div>
+<small>只保存在当前浏览器和快照内。导出证据包含本行全量事件及已保存意见。</small></div>
+</template><p v-if="riskTab">{{checks[state.kind][1]}}</p><p>{{events.length}} 个事件 · UTC · 同刻按原序号展示</p><p v-if="(state.tab===tabs[7]||riskTab)">{{checks[state.kind][0]}} · 第 {{state.seq}} 步 <span v-if="state.related">关联第 {{state.related}} 步</span></p><ol><li v-for="e in events" :value="e.seq" :class="{proof:(!riskTab&&current&&proof(e))||((state.tab===tabs[7]||riskTab)&&[state.seq,state.related].includes(String(e.seq)))}"><strong v-if="(state.tab===tabs[7]||riskTab)&&[state.seq,state.related].includes(String(e.seq))">{{String(e.seq)===state.seq?'目标':'关联'}} · </strong><strong v-if="!riskTab&&current&&proof(e)">证据 · </strong>{{label(e.activity)}} <small>{{date(e.ts)}} {{e.tied?'同刻':''}}</small></li></ol></dialog></main></div><script type="module" src="/main.ts"></script></body></html>

@@ -1,0 +1,50 @@
+<!doctype html><html lang="zh"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>ProcureFlow · 流程发现</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f2f5f8;color:#152e44;font:14px/1.6 "Microsoft YaHei",sans-serif}header{background:#102d42;color:white;padding:17px 5%;font-size:18px}header span{float:right;color:#a9cace;font-size:13px}main{max-width:1400px;margin:auto;padding:20px 4%}select,button{font:inherit;padding:8px 12px;border:1px solid #cfdae0;border-radius:6px;background:white;color:inherit;cursor:pointer}select{float:right}h1{font-size:24px;margin:0 0 18px}h2{font-size:16px;margin:0 0 12px}section,article{background:white;padding:18px;border:1px solid #dce5ea;border-radius:10px;overflow:auto}section{margin-top:15px}.grid{display:grid;grid-template-columns:repeat(4,1fr);gap:12px}b{display:block;font-size:26px;font-variant-numeric:tabular-nums}.layout{display:grid;grid-template-columns:35% 1fr;gap:16px}button{width:100%;display:flex;justify-content:space-between;margin-bottom:5px;background:linear-gradient(to right,#def2ee var(--w),#fff var(--w))}button.on{border-color:#087b72;color:#006a61;font-weight:bold}small,p{color:#566e80;font-size:13px}.scroll{max-height:365px;overflow:auto}table{width:100%;border-collapse:collapse;white-space:nowrap;text-align:left;font-size:13px}th,td{padding:8px;border-bottom:1px solid #edf1f3}th{position:sticky;top:0;background:#edf3f7}i{font-style:normal;color:#118379;margin:0 8px}a{color:#08766f}@media(max-width:760px){.grid{grid-template-columns:1fr 1fr}.layout{display:block}select{float:none}header span{display:none}}
+</style>
+<header><strong>ProcureFlow</strong>　 /　采购流程分析<span>BPI CHALLENGE 2019　 ·　离线快照</span></header>
+<main><select id="cat" aria-label="采购类型"></select><h1>流程发现</h1><div id="cards" class="grid"></div>
+<section><select id="mode"><option value="0">日志顺序 · 含同刻</option><option value="1">严格时间 · 相邻组</option></select><select id="pol"><option value="raw">保留原始记录</option><option value="exact">精确重复折叠</option></select><h2 id="title"></h2><label>仅筛选关系图　<select style="float:none" id="scope"><option value="all">全部采购行</option><option value="ses">含服务录入 SES</option><option value="non_ses">不含 SES</option></select></label><p id="note"></p><select id="focus" style="float:none"></select><div id="graph" style="display:grid;grid-template-columns:1fr 0.75fr 1fr;align-items:center;gap:12px;min-width:680px;margin:18px 0"></div><details><summary>全部节点及边 · 含自环</summary><div id="nodes" class="scroll"></div><div id="all" class="scroll"></div></details><h2>路径定义对比 · 随重复策略切换</h2><div id="defs"></div><small>固定前五只取五条，含并列时纳入与第五条同频的全部路径。展开先按同刻组内名称排序，再去掉组边界。</small></section>
+<div class="layout"><section><h2>原始日志样本 · 前 20 条（并列按首次出现截断）</h2><div class="scroll" id="list"></div></section><section><h2 id="sample"></h2><div class="scroll" id="trace"></div></section></div>
+<section><h2>原始日志 · 未折叠流转时长</h2><p>按原始行内序号统计，保留循环和重复事件。同刻只表示日志顺序。时长单位为小时。</p><div id="edges" class="scroll"></div></section>
+<section><h2>简单三方周期 · 已清账样本（小时）</h2><div id="cycles"></div><div id="early"></div><p>仅取收货、登记、清账各一次，排除指定冲销、后续发票、删行、改价和改量。保留负间隔，分位数采用最近秩（偶数样本取下中位数）。未观测清账可能受窗口截断，登记至清账包含等货时间，不能直接归因财务。SES 为服务录入。清账不代表银行付款。</p></section>
+<p>路径按完整活动序列分组。并列分组另外保留同一时刻的活动集合、重复次数和组边界。覆盖率分母为所选类型的采购行数。</p>
+<small>数据来源 Boudewijn van Dongen (2019) · <a href="https://doi.org/10.4121/uuid:d06aff4b-79f0-45e6-8ec8-e19730c248f1">4TU.ResearchData</a> · CC BY 4.0 · 独立统计与可视化</small></main>
+<script>
+const data=__DATA__,el=id=>document.getElementById(id),fmt=n=>n.toLocaleString('zh-CN'),pct=n=>(100*n).toFixed(2)+'%',names={'3-way match, invoice before GR':'三方 · 允许先收票','3-way match, invoice after GR':'三方 · 基于收货验票','2-way match':'两方匹配',Consignment:'寄售采购'},zh={'Create Purchase Order Item':'建立采购行','Record Goods Receipt':'登记收货','Record Invoice Receipt':'登记发票','Clear Invoice':'清账','Vendor creates invoice':'供应商开票','Record Service Entry Sheet':'服务录入','Remove Payment Block':'解除付款冻结','Change Price':'改价','Change Quantity':'改量','Cancel Goods Receipt':'取消收货','Cancel Invoice Receipt':'取消收票'},label=x=>zh[x]||x;
+function table(h,rows){return '<table><thead><tr>'+h.split(' ').map(x=>'<th>'+x+'</th>').join('')+'</tr></thead><tbody>'+rows.map(r=>'<tr>'+r.map(x=>'<td>'+x+'</td>').join('')+'</tr>').join('')+'</tbody></table>'}
+const cat=el('cat');for(let k in data)cat.add(new Option(names[k],k))
+function draw(){
+renderGraph();let d=data[cat.value],top=d.top
+el('list').innerHTML=top.map(([p,n],j)=>'<button style="--w:'+pct(n/top[0][1])+'"><span>#'+(j+1)+'　'+p.length+' 步</span><span>'+fmt(n)+' 行　'+pct(n/d.cases)+'</span></button>').join('')
+let buttons=el('list').children
+Array.from(buttons).forEach((btn,j)=>btn.onclick=()=>{
+Array.from(buttons).forEach(b=>b.classList.toggle('on',b===btn))
+let [path,n,key,ts]=top[j];el('sample').textContent='路径 #'+(j+1)+'　样本行 '+key
+el('trace').innerHTML=table('序号 业务活动 时间（UTC）',path.map((a,i)=>[i+1,label(a),ts[i].slice(0,19).replace('T',' ')]));el('trace').scrollTop=0})
+buttons[0].click()
+el('edges').innerHTML=table('直接跟随关系 次数 均值 P50 P90 P95 同刻次数',d.edges.map(([a,b,...v])=>[label(a)+'<i>→</i>'+label(b),...v.map(fmt)]));el('edges').scrollTop=0
+let q=d.quality,early=d.early||[]
+el('early').innerHTML=early.length?'<details><summary>清账顺序待核查 '+early.length+' 行 · 早于登记 '+early.filter(x=>x[4]).length+' · 早于收货 '+early.filter(x=>x[5]).length+'</summary>'+table('采购行 收货UTC 登记UTC 清账UTC 早于',early.map(([key,g,i,c,x,y])=>[key,g,i,c,[x?'登记':'',y?'收货':''].join(' ')]))+'</details>':''
+el('cycles').innerHTML=d.cycles[0]?'<p>全类 '+fmt(d.cases)+' 行 · 简单样本 '+fmt(q.simple)+' 行（其中 Service 且含 SES '+fmt(q.simple_service_with_ses)+' 行） · 全类未见清账 '+fmt(q.no_clear)+' 行 · 基线排除 '+fmt(q.excluded)+' 行（含未清账） · 服务行 '+fmt(q.service)+' · 含 SES '+fmt(q.ses)+'</p>'+Object.entries(d.cohorts).map(([k,v])=>'<h3>'+(k=='ses'?'含 SES · 独立观察':'不含 SES')+'</h3>'+table('区间 样本量 均值 P50 P90 P95 负数条数 最小值',v.map((r,i)=>[['收货 → 登记发票','登记发票 → 清账','收货 → 清账','登记发票 → 收货'][i],...r.map(fmt)]))).join(''):'本类不适用三方周期。'}
+function renderGraph(keep=false){
+let d=data[cat.value],p=el('pol').value,m=el('mode').value,s=el('scope'),g=(s.value=='all'?d.graphs:d.split[s.value])[p+m],f=el('focus')
+let def=d.definitions[p],strict=m=='1',unit=strict?'可能连接数':'转移次数',metric=e=>strict?e.possible_pair_count:e.transition_count
+el('cards').innerHTML=['全类采购行','原序变体','并列分组变体','原序前五 · 固定5条'].map((x,j)=>'<article>'+x+'<b>'+[fmt(d.cases),fmt(def.raw.count),fmt(def.block.count),pct(def.raw.fixed5/d.cases)][j]+'</b><small>'+el('pol').selectedOptions[0].text+'</small></article>').join('')
+el('title').textContent=strict?'相邻时间组 · 可能连接':'日志序号 · 直接跟随图'
+s.options[1].disabled=!d.quality.ses
+if(s.value=='ses'&&!d.quality.ses){s.value='all';return renderGraph()}
+if(!keep){f.options.length=0;for(let a of Object.keys(g.nodes).sort((a,b)=>g.nodes[b][0]-g.nodes[a][0]))f.add(new Option(label(a),a))}
+let a=f.value,E=g.edges,N=g.nodes[a],loop=E.find(e=>e.a==a&&e.b==a)
+el('note').textContent=(m=='1'?'相邻不同时刻的去重活动集合两两连接，仅表示可能邻接，首末组活动可多选，合计可大于行数。':'同刻按日志序号展示，不能推断因果。')+' 每侧最多五条，按'+unit+'排序。自环不等于重复。下方样本与时长始终使用原始口径。'
+let counts=e=>fmt(metric(e))+(strict?' 个可能连接 / ':' 次 / ')+fmt(e.case_count)+' 行'
+function side(left){return '<div>'+E.filter(e=>e.a!=e.b&&(left?e.b:e.a)==a).slice(0,5).map(e=>'<button data-node="'+encodeURIComponent(left?e.a:e.b)+'" style="display:block;text-align:center;background:#edf6f7">'+(left?'':'⟶ ')+label(left?e.a:e.b)+(left?' ⟶':'')+'<br><small>'+counts(e)+' · 同刻 '+fmt(e.tie_count)+'</small></button>').join('')+'</div>'}
+el('graph').innerHTML=side(true)+'<article style="background:#103a50;color:white;text-align:center">'+label(a)+'<b style="color:#72e4cc">'+fmt(N[0])+' 次</b>'+fmt(N[1])+' 行<br>↻ 自环 '+(loop?counts(loop):'无')+'</article>'+side(false)
+el('graph').querySelectorAll('button').forEach(b=>b.onclick=()=>{f.value=decodeURIComponent(b.dataset.node);renderGraph(true)})
+el('nodes').innerHTML=table(strict?'节点 事件数 采购行数 首组含该活动 末组含该活动':'节点 事件数 采购行数 起始行 结束行',Object.entries(g.nodes).map(([x,v])=>[label(x),...v.map(fmt)]))
+el('all').innerHTML=table('起点 终点 '+unit+' 采购行数 同刻 自环',E.map(e=>[label(e.a),label(e.b),metric(e),e.case_count,e.tie_count,e.self_loop_count]))
+el('defs').innerHTML=table('定义 变体数 固定前五覆盖率 含并列覆盖率 纳入并列后条数',Object.entries(d.definitions[p]).map(([k,v])=>[{raw:'日志原序',block:'同刻分组',flat:'组内排序展开'}[k],fmt(v.count),pct(v.fixed5/d.cases),pct(v.including_ties/d.cases),v.effective]))}
+el('scope').onchange=el('mode').onchange=el('pol').onchange=()=>renderGraph()
+el('focus').onchange=()=>renderGraph(true)
+cat.onchange=draw;draw()
+</script></html>

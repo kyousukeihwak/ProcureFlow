@@ -1,0 +1,3 @@
+pragma foreign_keys=on;
+create table items(case_id text primary key not null check(case_id<>''),doc text,item text,company text,vendor text,vendor_name text,doc_type text,doc_category text,item_type text,category text,gr_required text,gr_based text,area text,subarea text,classification text,source text,unique(doc,item));
+create table events(case_id text references items(case_id),seq integer check(typeof(seq)='integer' and seq>0),activity text not null check(activity<>''),ts text not null check(julianday(ts) is not null and ts glob '????-??-??T??:??:??.???Z'),amount_raw text,resource text,user_id text,primary key(case_id,seq)) without rowid;

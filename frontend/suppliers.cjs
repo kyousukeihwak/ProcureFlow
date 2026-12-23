@@ -1,0 +1,27 @@
+const {chromium}=require('playwright'),assert=require('node:assert/strict')
+;(async()=>{
+const b=await chromium.launch({channel:'msedge'})
+try{
+ const p=await b.newPage();p.setDefaultTimeout(5000)
+ await p.goto('http://127.0.0.1:8766/app/')
+ const click=name=>p.getByRole('button',{name,exact:true}).click()
+ await click('供应商分析')
+ await p.locator('#supplier-totals').waitFor()
+ assert.deepEqual(await p.locator('#supplier-totals b').allTextContents(),['1,975','76,349','251,734','7,939','151,360','16'])
+ await p.getByLabel('采购公司').selectOption({index:1})
+ await p.getByLabel('降序排列').selectOption('reversed_lines')
+ await p.locator('#supplier-totals').waitFor()
+ await click('下一页')
+ await p.locator('footer').getByText(/第 2 页/).waitFor()
+ const vendor=(await p.locator('.link').first().innerText()).split(' ')[0]
+ await p.locator('.link').first().click()
+ await p.locator('tbody td').first().waitFor()
+ assert((await p.locator('tbody tr').allTextContents()).every(x=>x.includes(vendor)))
+ await p.reload();await click('← 返回供应商列表')
+ await p.locator('footer').getByText(/第 2 页/).waitFor()
+ await click('重置');await p.getByLabel('采购类型').selectOption('Consignment')
+ await p.locator('.interval').waitFor()
+ assert((await p.locator('.interval').innerText()).includes('—'))
+ console.log('Supplier OK')
+}finally{await b.close()}
+})().catch(e=>{console.error(e);process.exitCode=1})

@@ -1,0 +1,51 @@
+<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>ProcureFlow · 技术答辩手册</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#edf2f6;color:#153248;font:16px/1.75 'Microsoft YaHei',sans-serif}header{background:#112d43;color:white;padding:18px 5%}header a{color:#acf0df;margin-left:18px}main{max-width:1080px;margin:auto;padding:18px}section{background:white;border-radius:12px;margin:18px 0;padding:4%}h1{font-size:29px;line-height:1.35;margin:5px 0 18px}h2{font-size:19px}small,b{color:#007266}small{font-weight:bold;letter-spacing:1px}p{margin:12px 0}article{background:#eff6f7;border:1px solid #d2e4e5;border-radius:8px;padding:14px;overflow-wrap:anywhere}article b{display:block}aside{padding:15px;border-left:4px solid #d29643;background:#fff8ea;margin:18px 0}.flow,.er{display:grid;align-items:stretch;gap:6px;grid-template-columns:1fr auto 1fr auto 1fr}.er{grid-template-columns:1fr auto 1.3fr auto 1fr}i{font-style:normal;margin:auto;color:#0d7468;font-weight:bold;text-align:center}code,pre{font:14px/1.65 Consolas,monospace}pre{background:#132e42;color:#e6f5fc;border-radius:8px;padding:15px;white-space:pre-wrap}summary{cursor:pointer;font-weight:bold}details{padding:10px;border-bottom:1px solid #d9e5e8}a{color:#00685e}.row{display:flex;gap:8px;flex-wrap:wrap}.row article{flex:1 1 180px}footer{font-size:13px;padding:16px} @media(max-width:720px){.flow,.er{grid-template-columns:1fr}i{font-size:0}i:after{content:attr(data-v);font-size:15px}header a{margin-left:7px;font-size:13px}}@media print{body{background:white;font-size:11pt}header{display:none}section{break-before:page;padding:0}section:first-child{break-before:auto}article,pre{break-inside:avoid}pre{color:#132e42}details{display:block}}
+</style>
+<header>ProcureFlow　<a href="#architecture">架构</a><a href="#er">数据模型</a><a href="#logic">算法与 SQL</a><a href="#demo">答辩</a></header>
+<main><section id="architecture"><small>01　系统架构</small><h1>从采购日志到一条可复核的业务线索</h1>
+<p>一张采购凭证可以有多行。采购行决定了收货、收票和清账可以在哪个范围内比较。点击驾驶舱的统计值后，用户能够回到同一采购行的原始事件。</p>
+<h2>离线计算</h2>
+<div class="flow"><article><b>原始日志</b>BPI 2019 XES<br>上游项目 new-chat-3/outputs/BPI2019 中的 convert.py 生成采购行与事件 CSV。ProcureFlow 读取这些文件，保留序号、UTC 时间和标识符。</article><i data-v="↓">→</i><article><b>分析主库 · flow.db</b>build.py 校验来源、外键与总量。cycles.sql 选出 151,360 行简单样本。</article><i data-v="↓">→</i><article><b>流程发现</b>discovery.py 与 dfg.py 统计路径、直接跟随边及分层周期，生成 discovery.json。</article></div>
+<p>↓　snapshot.py 将主库明细和流程统计写入 api.db，quality_index.py 从同一快照生成 quality.db。</p>
+<h2>在线查询</h2>
+<div class="flow"><article><b>只读 SQLite 快照</b>api.db 保存业务明细与统计，quality.db 保存质量问题及关联序号。</article><i data-v="↓">→</i><article><b>FastAPI · 14 个查询接口</b>api.py 处理筛选、分页和版本检查。risk.py 与 suppliers.py 按需计算并缓存。</article><i data-v="↓">→</i><article><b>Vue 3 · TypeScript</b>九个页面共用接口，支持筛选、事件下钻和单行证据导出。</article></div>
+<aside>复核意见保存在当前浏览器的 localStorage，按规则、版本、快照和采购行隔离。清账两个入口共享记录。换浏览器或快照前应导出意见，现阶段没有集中审计历史。</aside>
+<p>audit.db 与 review.db 用于独立研究和敏感性分析。服务启动后若 api.db 版本发生变化，数据接口返回 503，需重启；弱 ETag 支持同一查询的 304 复验。</p></section>
+<section id="er"><small>02　数据库 ER 图</small><h1>订单按凭证展示，轨迹按行隔离</h1><p>下图展示 api.db 的逻辑关联。UQ 表示唯一索引，连接标注显示每个上级对象对应的下级数量。</p>
+<div class="er"><article><b>documents · 凭证</b><code>UQ doc</code><hr>lines · 采购行数<br>service · 服务行数<br>ses · 含服务录入行数<br>simple · 简单行数<br>early · 待查行数</article><i data-v="1 ↓ 多 · doc">1 → 多<br>doc</i><article><b>items · 采购行</b><code>UQ case_id<br>普通索引 doc_key<br>(doc, item)</code><hr>company · 公司<br>vendor · 供应商<br>category · 匹配类型<br>gr / ir / cl · 三个节点<br>simple / early · 标记</article><i data-v="1 ↓ 多 · case_id">1 → 多<br>case_id</i><article><b>events · 事件</b><code>UQ (case_id, seq)</code><hr>activity · 活动<br>ts · UTC 原时间<br>amount_raw · 匿名值<br>resource / user_id · 资源与用户</article></div>
+<p>76,349 张凭证 → 251,734 个采购行 → 1,595,923 个事件。凭证级计数由行级聚合得到，不在两行之间分配发票。</p>
+<div class="row"><article><b>flow.db · 建库约束</b>items.case_id 为主键，(doc, item) 有唯一约束。events 以 (case_id, seq) 为主键，case_id 外键关联 items。每个采购行至多一条 cycles 记录。</article><article><b>quality.db · 证据关联</b>issues 主键为 (kind, case_id, seq)。related_seq 在同一采购行定位关联事件。跨库按版本和事件键核对。</article><article><b>api.db · 快照边界</b>snapshot 保存 version、summary、graphs。快照中的 doc_key 不保证 (doc, item) 唯一。明细表单独建索引，不假设原库的外键自动继承。</article></div>
+<h2>一条轨迹如何回查</h2><pre>-- 在 api.db 中执行，保留行号前导零
+SELECT seq, activity, ts
+FROM events
+WHERE case_id = '2000013508_00001'
+ORDER BY seq;</pre><p>第 10 步登记发票，第 11 步解除冻结，第 12 步清账，第 13 步收货。建议调取签收单和过账记录，核实实际收货与系统登记是否存在时差。</p></section>
+<section id="logic"><small>03　核心算法与 SQL</small><h1>每个统计结论都要说明分母和证据</h1>
+<h2>① 直接跟随图 · 同时看次数和覆盖行数</h2><pre>WITH edges AS (
+  SELECT case_id, activity AS src,
+         LEAD(activity) OVER
+           (PARTITION BY case_id ORDER BY seq) AS dst
+  FROM events
+)
+SELECT src, dst, COUNT(*) AS transitions,
+       COUNT(DISTINCT case_id) AS cases
+FROM edges WHERE dst IS NOT NULL
+GROUP BY src, dst ORDER BY transitions DESC;</pre>
+<p>原序共 1,344,189 次相邻流转。总数等于事件数减行数，仅作数量核对。按 case_id 分区保证行与行不会串联。同刻活动无法推断因果。严格时间模式按相邻时刻的活动集合两两连接，展示可能连接数。</p>
+<h2>② 周期分析 · 保留有符号间隔</h2>
+<p>简单三方样本要求收货、登记发票和清账各一次，排除指定冲销、后续发票、删行、改价及改量。对 UTC 时间差排序，第 ceil(p × n) 个值为最近秩分位数。样本覆盖 60.1%，登记至清账 P50 为 42.03 天、P90 为 97.75 天。仅凭日期差无法判断是否违反付款条件。</p>
+<h2>③ 多规则核查 · 先对时间点去重</h2><pre>SELECT case_id, COUNT(DISTINCT ts) AS time_points
+FROM events WHERE activity = 'Change Price'
+GROUP BY case_id HAVING COUNT(DISTINCT ts) &gt;= 2;</pre>
+<p>返回 861 行。多次改量、两类冲销采用同样的时间点口径。每组保留第一和第二个时刻的首条事件作为证据。阈值是筛查假设，不能证明存在违规。清账顺序单独使用简单样本。</p>
+<h2>④ 多实例 · 比较不同分配假设</h2>
+<p>只在本行查找候选。分别计数严格早于、同刻及后来出现的记录。若可能冲销，保留数量范围。精确折叠后，实验只纳入同时有收票和清账记录的非寄售行，排除发生收货冲销或收票冲销的行，允许正常收货。FIFO 与 LIFO 均分配 179,891 条清账记录，其中 5,198 条所选发票不同。缺乏凭证引用和逐笔数量，场景结果不作为真实配对。</p></section>
+<section id="demo"><small>04　面试自测 · 点击展开</small><h1>先口述，再对照证据</h1>
+<details><summary>为什么 12,254 行先收票，只有 16 行清账顺序待查？</summary>比较条件不同。先收票看 IR &lt; GR，清账待查看 Clear &lt; max(GR, IR)。前者都属于允许先登记的采购类型，两组重叠 13 行。</details>
+<details><summary>能否把 141 天全部归责财务？</summary>不能。清账不等于银行付款。以采购行 4507030019_00110 为例，登记至清账 141.01 天，其中登记至收货 138.28 天。需要结合收货、付款条件和冻结记录分段解释。<p>从 151,360 个简单样本中排除 16 行清账顺序待查记录，再筛选发票登记至清账至少 90 天的采购行，得到 20,572 行。按采购类别分，before-GR 有 20,471 行，after-GR 有 101 行。</p>按实际事件时间看，这 20,572 行中有 3,046 行先收票，其中仅 6 行的收货前等待占登记至清账时长的一半及以上。这个案例无法代表整体。</details>
+<details><summary>3,957、3,779、2,458 分别对应什么？</summary>分别是规则与采购行的命中组合数、去重采购行数、去重凭证数。160 行命中两条规则，9 行命中三条，共 169 行同时命中至少两条。其中 117 行既多次改价又多次改量。</details>
+<details><summary>系统上线还缺哪些工作？</summary>当前为本地只读分析和单浏览器复核。多人部署需要统一身份、授权、复核历史、备份与并发测试。真实业务侧还要补充凭证引用、实际数量、冲销关系和人工确认标签。</details>
+<details><summary>怎样说明个人贡献？</summary>如实说明 AI 辅助编码和独立评审的范围。只陈述自己实际完成和能现场解释的部分。现场可运行上面的 SQL，演示跨行隔离，也可演示第 13 至 14 轮修复的证据定位问题。采购行 2000000022_00001 的第 47、48 步已有高亮，但打开弹窗时看不到。修复后弹窗自动滚动到证据位置，frontend/quality.cjs 也会检查高亮行是否在可视区域内。</details>
+<p><a href="http://127.0.0.1:8766/app/?tab=管理驾驶舱">打开本机驾驶舱</a>（需启动本机服务）</p></section>
+<footer>数据来源：Boudewijn van Dongen (2019) · <a href="https://doi.org/10.4121/uuid:d06aff4b-79f0-45e6-8ec8-e19730c248f1">BPI Challenge 2019 / 4TU.ResearchData</a> · CC BY 4.0 · 独立研究与工程化扩展。图示对应当前代码与快照，非企业生产部署。</footer></main></html>
